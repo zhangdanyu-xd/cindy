@@ -2,11 +2,41 @@ package app.cindy.usagewidgets
 
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class WidgetDayTest {
-  // #13283, unit. Decode a stored Mac snapshot through the Android widget reader.
-  // A zero quote and a missing quote give the same total but need different labels.
+  @Test
+  fun resolvesGoogleLogoForAntigravityPluginSourcesIncludingPooledAndExtractedAccounts() {
+    assertNotNull(WidgetLogos.paths["google"])
+    assertEquals("google", widgetDisplayLogo("acp-plugin:cindy-antigravity-acp:antigravity", "Google Gemini", null))
+    assertEquals("google", widgetDisplayLogo("acp-plugin:_root__cindy-antigravity-acp:antigravity", "alice", null))
+    assertEquals("google", widgetDisplayLogo("acp-plugin:_root__cindy-antigravity-acp:antigravity~ab12cd34", "Work", null))
+    assertEquals("google", widgetDisplayLogo("acp-plugin:_root__cindy-antigravity-acp:antigravity:account:acc-2", "bob", null))
+    assertEquals("google", widgetDisplayLogo("remote:mac-studio:acp-plugin:_root__cindy-antigravity-acp:antigravity:account:acc-2", "bob · Studio", null))
+    assertEquals("google", widgetDisplayLogo("acp-plugin:legacy:cli", "Antigravity", null))
+    assertEquals("google", widgetDisplayLogo("acp-plugin:legacy:cli:account:acc-2", "Google Gemini · Studio", null))
+    assertEquals("google", widgetDisplayLogo("acp-plugin:legacy:cli", "alice", null, detailTitle = "Google Gemini"))
+    assertNull(widgetDisplayLogo("acp-plugin:dsh:dsh", "DSH", null))
+    assertEquals("claude", widgetDisplayLogo("anthropic", "Claude", "claude"))
+  }
+
+  @Test
+  fun selectsTheMenuOverviewUnlessAccountsArePinnedOrHidden() {
+    val flat = """[{"id":"a","kind":"subscription","name":"A"},{"id":"b","kind":"subscription","name":"B"}]"""
+    val group = """{"id":"team","name":"Team","kind":"subscription","fill":0,"cycleFill":0.7,"accountCount":2}"""
+    val routing = """{"defaultScope":"merged","scopes":[{"id":"merged","sources":[$group]}]}"""
+    val state = WidgetState.parse(JSONObject("""{"kind":"snapshot","receivedAtMs":1,
+      "snapshot":{"usage":{},"sources":$flat,"routing":$routing}}"""))
+    fun shown(pinned: List<String> = emptyList(), hidden: List<String> = emptyList()) =
+      (state.arranged(pinned, hidden)?.first ?: state).snapshotOrNull!!.sources
+    assertEquals("×2", shown().single().countLabel)
+    assertEquals(0.7, shown().single().cycleFill!!, 0.001)
+    assertEquals(listOf("b", "a"), shown(pinned = listOf("b")).map { it.id })
+    assertEquals("a", shown(hidden = listOf("b")).single().id)
+  }
+
   @Test
   fun readsAcpValueAndCoverageFromCurrentAndLegacySnapshots() {
     fun checkDay(

@@ -1,3 +1,5 @@
+import { usePluginPickerEngines } from "./usePluginPickerEngines";
+import { usePluginManagementSlot, type PluginSlotHolder } from "./pluginManagementSlot";
 import { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -11,7 +13,7 @@ import { ChevronRight } from "lucide-react-native";
 import { useTranslation } from "react-i18next";
 import type { PluginTaskPreferences } from "@cindy/device-link";
 import { Text } from "@/components/AppText";
-import { useDeviceLink } from "@/device-link/DeviceLinkContext";
+import { useDeviceLinkActions } from "@/device-link/useDeviceLinkActions";
 import { useDeviceProviders } from "@/device-link/useDeviceProviders";
 import { useMobileMakerTransport } from "@/device-link/useMobileMakerTransport";
 import {
@@ -25,14 +27,16 @@ import {
   useHostModelGroupsPayload,
 } from "@/session/hostModelGroups";
 import {
-  normalizeMobileAgentCapabilities,
-  type MobileAgentCapabilities,
-} from "@/session/agentCapabilities";
+  buildAgentCapabilitiesCacheKey,
+  getCachedAgentCapabilities,
+} from "@/session/agentCapabilitiesCache";
+import { loadMobileAgentCapabilities } from "@/session/loadMobileAgentCapabilities";
+import type { MobileAgentCapabilities } from "@/session/agentCapabilities";
 import {
+  findPluginEngine,
   isPluginEngineEffort,
   PLUGIN_ENGINE_DEFAULT_MODEL,
   pluginEngineModelName,
-  usePluginEngines,
 } from "@/session/pluginEngines";
 import { useRemoteAgentCatalogs } from "@/session/useRemoteAgentCatalogs";
 import { permissionPresentation } from "@/session/permissionPresentation";
@@ -49,30 +53,32 @@ import {
 } from "@/theme";
 import { invokePlugin } from "./pluginClient";
 
-/** Native Host settings. Author content has no access to this invoke or stored configuration. */
 export function PluginTaskSettings({
   deviceId,
   pluginId,
+  holder: who,
   pushRefreshActive = true,
 }: {
   deviceId: string;
   pluginId: string;
+  holder: PluginSlotHolder;
   pushRefreshActive?: boolean;
 }) {
   const { t } = useTranslation(),
-    { invoke } = useDeviceLink(),
+    { invoke, openLink } = useDeviceLinkActions(),
     { colors } = useTheme(),
     styles = useThemedStyles(makeStyles);
-  const maker = useMobileMakerTransport(deviceId),
-    providers = useDeviceProviders(deviceId);
   const [preferences, setPreferences] = useState<PluginTaskPreferences>();
   const [error, setError] = useState(false),
     [picker, setPicker] = useState(false),
     [busy, setBusy] = useState(false);
+  const maker = useMobileMakerTransport(deviceId),
+    providers = useDeviceProviders(deviceId, picker);
   const [capabilities, setCapabilities] =
     useState<MobileAgentCapabilities | null>(null);
+  const { slot } = usePluginManagementSlot();
+  const blocked = !slot.available(who);
   const alive = useRef(true),
-    lock = useRef(false),
     owner = useRef(getMobileAuthOwner()).current;
   const current = () => alive.current && isMobileAuthOwnerCurrent(owner);
   const call = <T,>(action: string, input: Record<string, unknown> = {}) =>
@@ -121,25 +127,30 @@ export function PluginTaskSettings({
       : config?.agentKind === "codex" || config?.agentKind === "pi"
         ? config.agentKind
         : "codex";
-  const pluginEngines = usePluginEngines(maker, deviceId, picker || isAcpConfig, pushRefreshActive);
   useEffect(() => {
     let cancelled = false;
     if (!picker) return;
-    setCapabilities(null);
-    void maker
-      .getCapabilities(agent)
-      .then((raw) => {
-        if (!cancelled && current())
-          setCapabilities(normalizeMobileAgentCapabilities(raw));
+    const cached = getCachedAgentCapabilities(buildAgentCapabilitiesCacheKey(deviceId, agent));
+    if (cached) setCapabilities(cached);
+    void loadMobileAgentCapabilities({
+      deviceId,
+      agentKind: agent,
+      openLink,
+      getCapabilities: (kind) => maker.getCapabilities(kind as typeof agent),
+      isCurrent: () => !cancelled && current(),
+    })
+      .then((result) => {
+        if (!cancelled && current()) setCapabilities(result);
       })
       .catch(() => {});
     return () => {
       cancelled = true;
     };
-  }, [picker, maker, agent]);
+  }, [deviceId, openLink, picker, maker, agent]);
   const save = async (patch: Record<string, unknown>) => {
-    if (!preferences || lock.current || !current()) return false;
-    lock.current = true;
+    if (!preferences || !current()) return false;
+    const token = slot.tryAcquire("task-settings", who);
+    if (!token) return false;
     setBusy(true);
     try {
       const value = await call<PluginTaskPreferences>("task-settings:set", {
@@ -155,10 +166,9 @@ export function PluginTaskSettings({
         setError(true);
         Alert.alert(t("plugins.actionFailed"));
       }
-      // Unknown receipt is read back only; configuration writes are never automatically replayed.
       return false;
     } finally {
-      lock.current = false;
+      slot.release(token);
       if (current()) setBusy(false);
     }
   };
@@ -201,8 +211,6 @@ export function PluginTaskSettings({
     maker,
     picker || activeModelGroup !== null,
   );
-  // Same sources as an ordinary task on that computer. Older Hosts do not save a run
-  // location, so they keep listing only their own models.
   const remoteSupported = preferences?.remoteRoutes === true;
   const remoteCatalogs = useRemoteAgentCatalogs({
     enabled: remoteSupported && (picker || agentDeviceId !== null),
@@ -210,19 +218,25 @@ export function PluginTaskSettings({
     keepDeviceIds: agentDeviceId ? [agentDeviceId] : [],
     keepOnly: !picker,
   });
+  const pluginEngines = usePluginPickerEngines({
+    maker, deviceId, pickerOpen: picker, activePlugin: isAcpConfig,
+    activeDeviceId: isAcpConfig ? agentDeviceId : null,
+    allowRemote: remoteSupported, pushRefreshActive, remoteCatalogs,
+  });
   const location = agentDeviceId
     ? remoteCatalogs.find((catalog) => catalog.deviceId === agentDeviceId)
     : undefined;
   const activePluginEngine =
-    isAcpConfig && config?.providerId && !agentDeviceId
+    isAcpConfig && config?.providerId && (!agentDeviceId || remoteSupported)
       ? {
+          deviceId: agentDeviceId,
           providerId: config.providerId,
           modelId: config.model || PLUGIN_ENGINE_DEFAULT_MODEL,
           ...(isPluginEngineEffort(config.effort) ? { effort: config.effort } : {}),
         }
       : null;
   const matchedPluginEngine = activePluginEngine
-    ? pluginEngines.engines.find((engine) => engine.providerId === activePluginEngine.providerId)
+    ? findPluginEngine(pluginEngines.engines, activePluginEngine.providerId, agentDeviceId)
     : undefined;
   const modelName = isAcpConfig
     ? pluginEngineModelName(matchedPluginEngine, config?.model)
@@ -238,7 +252,8 @@ export function PluginTaskSettings({
       ?? hostModelGroupsPayload?.expandedRoutes.find((r) => r.id === activeModelGroup)?.parent.name
       ?? null)
     : null;
-  const concreteName = modelName && location ? `${modelName} · ${location.name}` : modelName;
+  const sourceName = matchedPluginEngine?.deviceName ?? location?.name;
+  const concreteName = modelName && sourceName ? `${modelName} · ${sourceName}` : modelName;
   const name = activeRouteLabel
     ? (concreteName ? `${activeRouteLabel} (${concreteName})` : activeRouteLabel)
     : concreteName;
@@ -291,7 +306,7 @@ export function PluginTaskSettings({
       <View style={styles.card}>
         <Pressable
           accessibilityRole="button"
-          disabled={!preferences || busy || error}
+          disabled={!preferences || busy || blocked || error}
           style={styles.row}
           onPress={() => setPicker(true)}
         >
@@ -305,7 +320,7 @@ export function PluginTaskSettings({
         </Pressable>
         <Pressable
           accessibilityRole="button"
-          disabled={!preferences || busy || error}
+          disabled={!preferences || busy || blocked || error}
           style={styles.row}
           onPress={choosePermission}
         >
@@ -324,7 +339,7 @@ export function PluginTaskSettings({
         {config?.model ? (
           <Pressable
             accessibilityRole="button"
-            disabled={busy || error}
+            disabled={busy || blocked || error}
             style={styles.row}
             onPress={() => {
               void save({ model: null });
@@ -367,7 +382,7 @@ export function PluginTaskSettings({
         selectedEffort={isAcpConfig ? "" : (config?.effort ?? "")}
         selectedFastMode={isAcpConfig ? false : (config?.fastMode ?? false)}
         loading={providers.loading}
-        disabled={busy || error}
+        disabled={busy || blocked || error}
         hidePermissionTrigger
         activePermissionMode={
           config?.permissionMode ?? preferences?.defaultPermissionMode ?? ""
@@ -397,7 +412,7 @@ export function PluginTaskSettings({
                         agentKind: "acp",
                         model: next.modelId || PLUGIN_ENGINE_DEFAULT_MODEL,
                         providerId: next.providerId,
-                        ...(remoteSupported ? { agentDeviceId: null } : {}),
+                        ...(remoteSupported ? { agentDeviceId: next.deviceId ?? null } : {}),
                         ...(next.effort ? { effort: next.effort } : {}),
                         fastMode: false,
                       },
@@ -410,22 +425,30 @@ export function PluginTaskSettings({
               }
             : {}),
           scope: JSON.stringify([owner.accountKey, deviceId]),
+          fallbackOption: {
+            title: t("plugins.followDefault"),
+            selected: !config?.model,
+            onSelect: async () => {
+              const result = await save({ model: null });
+              if (result && current()) setPicker(false);
+              return result;
+            },
+          },
           agents: ["claude-code", "codex", "pi"],
           ...(taskModelGroupOptions ? { modelGroups: taskModelGroupOptions } : {}),
-          loadCapabilities: async (kind) => {
-            const caps = normalizeMobileAgentCapabilities(
-              await maker.getCapabilities(kind),
-            );
-            if (!caps) throw new Error("CAPABILITIES_UNAVAILABLE");
-            return caps;
-          },
+          loadCapabilities: (kind, isOpen) => loadMobileAgentCapabilities({
+            deviceId,
+            agentKind: kind,
+            openLink,
+            getCapabilities: (targetKind) => maker.getCapabilities(targetKind as typeof kind),
+            isCurrent: () => isOpen() && current(),
+          }),
           onSelect: async (value, source) => {
             const result = await save({
               model: {
                 agentKind: value.agent === "claude-code" ? "cc" : value.agent,
                 model: value.modelId,
                 providerId: value.providerId,
-                // Null explicitly selects the Host, including a same-named local model.
                 ...(remoteSupported ? { agentDeviceId: source?.deviceId ?? null } : {}),
                 ...(value.effort ? { effort: value.effort } : {}),
                 fastMode: value.fast,
