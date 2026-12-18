@@ -15478,6 +15478,7 @@
       "loadFailed": "Das Cloud-Gespräch konnte nicht geladen werden",
       "reload": "Gespräch neu laden",
       "loadOlder": "Frühere Nachrichten laden",
+      "earlierOfflineNote": "Ältere Nachrichten sind in der Cloud gespeichert. Zum Anzeigen verbinden.",
       "unknownDevice": "ein anderer Computer",
       "loadingDevices": "Deine Computer werden geladen…",
       "devicesFailed": "Deine Computer konnten nicht geladen werden",
@@ -24921,6 +24922,8 @@
       "remoteCompanionHint": "Läuft als dieser Freund auf „{{device}}“ und nutzt dort Speicher, Skills und Modelleinstellungen."
     },
     "rolePill": {
+      "focusSyncPending": "Wird synchronisiert",
+      "focusSyncFailed": "Das entfernte Gerät hat noch nicht geantwortet. Ob „{{name}}“ aufgeweckt wurde, lässt sich noch nicht bestätigen.",
       "unread": "Ungelesenes Update",
       "identifier": "Worker-ID",
       "copyIdentifier": "Worker-ID kopieren",

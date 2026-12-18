@@ -15458,6 +15458,7 @@
       "loadFailed": "Percakapan cloud tidak dapat dibaca",
       "reload": "Muat Ulang Percakapan",
       "loadOlder": "Muat Pesan Lebih Lama",
+      "earlierOfflineNote": "Pesan sebelumnya tersimpan di cloud. Hubungkan internet untuk melihatnya.",
       "unknownDevice": "komputer lain",
       "loadingDevices": "Memuat daftar komputer…",
       "devicesFailed": "Daftar komputer tidak dapat dibaca",
@@ -24876,6 +24877,8 @@
       "remoteCompanionHint": "Berjalan sebagai rekan ini di “{{device}}”, menggunakan memori, Skill, dan pengaturan model di sana."
     },
     "rolePill": {
+      "focusSyncPending": "Menyinkronkan",
+      "focusSyncFailed": "Perangkat jarak jauh belum merespons. Belum bisa dipastikan apakah “{{name}}” sudah aktif.",
       "unread": "Pembaruan belum dibaca",
       "identifier": "ID Worker",
       "copyIdentifier": "Salin ID Worker",

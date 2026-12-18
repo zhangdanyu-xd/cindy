@@ -15405,6 +15405,7 @@
       "loadFailed": "未能讀雲端言談",
       "reload": "重讀言談",
       "loadOlder": "載更早之訊",
+      "earlierOfflineNote": "前事存於雲端，聯網乃可覽",
       "unknownDevice": "另一機",
       "loadingDevices": "方讀機之名錄…",
       "devicesFailed": "未能讀機之名錄",
@@ -24776,6 +24777,8 @@
       "remoteCompanionHint": "將在「{{device}}」以此同伴身行之，沿用彼機所存記憶、Skill 與模型之設。"
     },
     "rolePill": {
+      "focusSyncPending": "方同步",
+      "focusSyncFailed": "遠端未應，尚難確認「{{name}}」已醒。",
       "unread": "新報未讀",
       "identifier": "Worker 識別碼",
       "copyIdentifier": "錄 Worker 識別碼",

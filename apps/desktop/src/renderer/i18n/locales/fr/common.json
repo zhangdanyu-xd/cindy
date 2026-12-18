@@ -15616,6 +15616,7 @@
       "loadFailed": "Impossible de charger la conversation cloud",
       "reload": "Recharger la conversation",
       "loadOlder": "Messages précédents",
+      "earlierOfflineNote": "Les messages précédents sont enregistrés dans le cloud. Connectez-vous pour les consulter.",
       "unknownDevice": "un autre ordinateur",
       "loadingDevices": "Chargement de vos ordinateurs…",
       "devicesFailed": "Impossible de charger vos ordinateurs",
@@ -25204,6 +25205,8 @@
       "remoteCompanionHint": "S’exécute en tant que cet ami sur « {{device}} », en réutilisant sa mémoire, ses Skills et son modèle."
     },
     "rolePill": {
+      "focusSyncPending": "Synchronisation en cours",
+      "focusSyncFailed": "L’appareil distant n’a pas encore répondu. Impossible de confirmer si « {{name}} » est réveillé.",
       "unread": "Mise à jour non lue",
       "identifier": "ID du Worker",
       "copyIdentifier": "Copier l’identifiant du Worker",
