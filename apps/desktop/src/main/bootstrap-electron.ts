@@ -865,12 +865,14 @@ import { registerWindowManualDragIpc } from './windowManualDragIpc';
 import { loadPackagedWindowsShellNative, loadWindowsTaskbarNative } from './windowsTaskbarNative';
 import { createWindowsDeepLinkHandoff, deepLinkRequestData } from './windowsDeepLinkHandoff';
 import { setWindowsWindowDarkMode } from './windowsWindowDarkMode';
+import { pickSessionShareDirectory } from './session-share/sessionShareWindowCore.js';
 import {
   consumeWritableDirectoryPickerGrants,
   issueWritableDirectoryPickerGrant,
   issueWritableDirectoryRecentGrant,
   WritableDirectoryPickerGrantError,
 } from './maker-ipc/writableDirectoryPickerGrant.js';
+import { captureClientWritablePick, recordClientWritablePick, type ClientPickerWindow } from './maker-ipc/clientWritableDirectoryPickCore.js';
 import { inspectProjectFolder } from './projectCreation.js';
 import { projectDirectoryGrantScope } from './projectInfoAuthorization.js';
 import { abortAllProjectImports, hasActiveProjectImports } from './projectImportCore.js';
@@ -2216,9 +2218,15 @@ function installHostClientMode(): boolean {
         return windowReviewStart(event, document, readMemberOwner, args[0], request => ipcProxy.invoke(entry, [{ ...request, peer }], document), () => platformClient?.id);
       }
       if (entry.channel === 'maker:worker:project-context' || entry.channel === 'maker:worker:project-label'
-        || entry.channel === 'maker:worker:switch-focus' || entry.channel === 'maker:worker:update' || entry.channel === 'maker:mark-orca-role') {
-        const pick = entry.channel === 'maker:worker:project-context' ? memberProjectPicks.get(document.signal) : undefined;
-        const pickedProject = pick && args[1] === pick.root.path && matchesHostIpcOwnerStamp(pick.owner, projectWindowOwnerStamp())
+        || entry.channel === 'maker:worker:switch-focus' || entry.channel === 'maker:worker:update'
+        || entry.channel === 'maker:mark-orca-role' || entry.channel === 'maker:worker:create') {
+        const pick = (entry.channel === 'maker:worker:project-context' || entry.channel === 'maker:worker:create')
+          ? memberProjectPicks.get(document.signal) : undefined;
+        const requestedDir = entry.channel === 'maker:worker:create' && args[0] && typeof args[0] === 'object'
+          ? ((args[0] as { workingDir?: unknown; projectPath?: unknown }).workingDir
+            ?? (args[0] as { projectPath?: unknown }).projectPath)
+          : args[1];
+        const pickedProject = pick && requestedDir === pick.root.path && matchesHostIpcOwnerStamp(pick.owner, projectWindowOwnerStamp())
           ? pick.root : undefined;
         return deliverOrcaMemberRead(readMemberOwner, document.signal, () => ipcProxy.invoke(entry, args, { ...document, pickedProject }));
       }
@@ -8871,8 +8879,17 @@ const registerIpcHandlers = () => {
         defaultPath,
         writableGrantScope,
         projectGrantScope,
-      }: { defaultPath?: string; writableGrantScope?: string; projectGrantScope?: string } = {},
+        sessionShareDraftId,
+      }: { defaultPath?: string; writableGrantScope?: string; projectGrantScope?: string; sessionShareDraftId?: string } = {},
     ) => {
+      if (sessionShareDraftId !== undefined) {
+        assertTrustedAppRendererEvent(event);
+        if (writableGrantScope !== undefined || projectGrantScope !== undefined)
+          throwIpcError('INVALID_PARAMS', 'A share import directory pick cannot carry another grant');
+        return pickSessionShareDirectory(event,
+          event.senderFrame === event.sender.mainFrame ? capturePickerDocument?.(event.sender) : undefined,
+          sessionShareDraftId, defaultPath);
+      }
       const projectOwner = projectWindowOwnerStamp();
       const projectScope =
         projectGrantScope === undefined
@@ -8885,7 +8902,14 @@ const registerIpcHandlers = () => {
           throw new Error('invalid writable directory grant scope');
         }
       }
-      const targetWin = projectScope !== undefined ? BrowserWindow.fromWebContents(event.sender) : getWindow() ?? BrowserWindow.getFocusedWindow();
+      const clientPicker = (): ClientPickerWindow => ({
+        document: event.senderFrame === event.sender.mainFrame ? capturePickerDocument?.(event.sender) : undefined,
+        owner: projectWindowOwnerStamp(), instance: localModeHost?.instance(),
+        boundaryPending: isAppSessionBoundaryPending() || authManager.getAuthState().ownerBoundaryPending === true,
+      });
+      const clientPick = hostClientMode && writableGrantScope !== undefined
+        ? captureClientWritablePick(clientPicker(), writableGrantScope) : undefined;
+      const targetWin = projectScope !== undefined || clientPick ? BrowserWindow.fromWebContents(event.sender) : getWindow() ?? BrowserWindow.getFocusedWindow();
       if (!targetWin) return { success: true, path: null };
       const result = await dialog.showOpenDialog(targetWin, {
         properties: ['openDirectory', 'createDirectory'],
@@ -8912,7 +8936,10 @@ const registerIpcHandlers = () => {
           directory: selectedPath,
         });
       }
-      if (writableGrantScope !== undefined) {
+      if (clientPick) {
+        assertTrustedAppRendererEvent(event);
+        displayedPath = await recordClientWritablePick(clientPick, selectedPath, clientPicker);
+      } else if (writableGrantScope !== undefined) {
         await issueWritableDirectoryPickerGrant({
           scopeId: writableGrantScope,
           senderId: event.sender.id,

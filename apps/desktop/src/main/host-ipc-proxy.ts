@@ -12,6 +12,7 @@ import { invokeCindyFileWindow } from './cindy-files/cindyFileWindowCore.js';
 import { invokeProviderOAuth } from './provider-import/providerOAuthWindowCore.js';
 import { invokeSetupWindow } from './setup-migration/setupWindowCore.js';
 import { invokeProviderImport } from './provider-import/providerImportWindowCore.js';
+import { invokeSessionShareImport, isSessionShareWindowChannel } from './session-share/sessionShareWindowCore.js';
 import { withAtResourceRequest } from './maker-ipc/atResourceRequests.js';
 import { createModelPageConnection } from './plugin-market/modelPageConnection.js';
 import { MODEL_PAGE, CANCEL_MODEL_PAGE, MODEL_CLIENT_VERSION_HEADER, MODEL_CONNECTION_HEADER, MODEL_DOCUMENT_CONTROL, MODEL_SEQUENCE_HEADER,
@@ -731,7 +732,8 @@ export function createHostIpcProxy(deps: HostIpcProxyDeps): HostIpcProxy {
       const reply = await post(hostIpcPath(entry.channel), {
         downloadId: download?.downloadId,
         ...lifetime,
-        ...(entry.channel === 'maker:worker:project-context' && caller?.pickedProject ? { pickedProject: caller.pickedProject } : {}),
+        ...((entry.channel === 'maker:worker:project-context' || entry.channel === 'maker:worker:create')
+          && caller?.pickedProject ? { pickedProject: caller.pickedProject } : {}),
         args: wireArgs, owner: { dataOwnerId: owner.dataOwnerId, ownerGeneration: owner.ownerGeneration },
       }, {
         timeoutMs: entry.channel === MODEL_PAGE ? null : entry.timeoutMs ?? HOST_IPC_DEFAULT_TIMEOUT_MS,
@@ -1216,6 +1218,9 @@ export function registerHostIpcProxies(input: {
       }
       if (entry.channel === 'maker:provider:import:file' || entry.channel === 'maker:provider:import:confirm') {
         return invokeProviderImport(event, document, entry.channel, args, body => input.proxy.invoke(entry, [body], document));
+      }
+      if (isSessionShareWindowChannel(entry.channel)) {
+        return invokeSessionShareImport(event, document, entry.channel, args, body => input.proxy.invoke(entry, [body], document));
       }
       if (entry.channel === 'maker:scan-at-resources' && args.length === 3 && typeof args[2] === 'string') {
         return withAtResourceRequest(current, args[2], signal => {

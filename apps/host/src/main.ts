@@ -3946,8 +3946,10 @@ const hostWiringServices: Parameters<typeof hostAssemblySources>[0] & SharedWiri
   get currentSessionToken() { return currentSessionToken; },
   get groupEntry() { return groupEntry; },
   get hostSsh() { return hostSsh; },
+  get mcpProviders() { return currentMcpProviders; },
   get orca() { return orca; },
   get platformClient() { return platformClient; },
+  get pluginGateway() { return pluginGateway; },
   get plugins() { return plugins; },
   get pluginWindowPrompts() { return wave4Confirmations?.pluginWindowPrompts ?? null; },
   get providerConfig() { return providerConfig; },
@@ -6298,6 +6300,7 @@ function startDeviceLink(): void {
     invokeLearn: (channel, args, assertAuthorized) =>
       invokeHostLearnFromDevice(ipcRoute, instanceId, getActiveDataOwnerPushStamp(), channel, args, assertAuthorized),
     companionEntry,
+    companionLive: { services: hostWiringServices, entry: companionEntry, pending: interactions.pending },
     groupEntry: (captureAccess, hasViewer) => (groupEntry = createHostGroupEntry({
       captureAccess,
       hasViewer,
