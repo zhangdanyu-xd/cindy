@@ -435,6 +435,7 @@ import { fetchRemoteMediaImageBytes, openRemoteMediaForSave } from './device-lin
 import { saveMediaStream } from './mediaSaveStream';
 import * as imageCacheStore from './imageCacheStore.desktop';
 import { readCachedImage } from './cindy-media/readCachedImage';
+import { forwardAttachment, isAttachmentTransfer } from './cindy-media/attachmentTransferCore.js';
 import { captureSessionImageOwner, forwardSessionImage } from './cindy-media/sessionImageClient.js';
 import { registerLightboxMediaIpc } from './lightboxMediaIpc';
 import { collectStreamWithLimit, REMOTE_IMAGE_MAX_BYTES } from './lightboxMediaActions';
@@ -1839,6 +1840,9 @@ async function changeHostMode(event: Electron.IpcMainInvokeEvent, action: 'enter
 const memberProjectPicks = new WeakMap<AbortSignal, {
   owner: ReturnType<typeof projectWindowOwnerStamp>; root: ProjectRootIdentity;
 }>();
+const taskProjectPicks = new WeakMap<AbortSignal, {
+  owner: ReturnType<typeof projectWindowOwnerStamp>; root: ProjectRootIdentity;
+}>();
 let syncHostMirrorOwner: ((auth: authManager.AuthState) => void) | null = null;
 let hostGhostComposerRead: ReturnType<typeof createHostGhostComposerRead> | undefined;
 function sendStampedSessionEvent(channel: string, payload: unknown, stamp: unknown) {
@@ -2254,6 +2258,25 @@ function installHostClientMode(): boolean {
           ? pick.root : undefined;
         return deliverOrcaMemberRead(readMemberOwner, document.signal, () => ipcProxy.invoke(entry, args, { ...document, pickedProject }));
       }
+      if (entry.channel === 'maker:session:enable-orca') {
+        const pick = memberProjectPicks.get(document.signal);
+        const opts = args[1] && typeof args[1] === 'object' ? (args[1] as { workingDir?: unknown; projectPath?: unknown }) : undefined;
+        const requested = opts?.workingDir ?? opts?.projectPath;
+        const pickedProject = pick && typeof requested === 'string' && requested === pick.root.path
+          && matchesHostIpcOwnerStamp(pick.owner, projectWindowOwnerStamp())
+          ? pick.root : undefined;
+        return ipcProxy.invoke(entry, args, { ...document, pickedProject });
+      }
+      if (entry.channel === 'create-project-from-task:create') {
+        const pick = taskProjectPicks.get(document.signal);
+        const parentDir = args[0] && typeof args[0] === 'object' ? (args[0] as { parentDir?: unknown }).parentDir : undefined;
+        const sameParent = pick && typeof parentDir === 'string' && (process.platform === 'win32'
+          ? path.normalize(parentDir).toLowerCase() === path.normalize(pick.root.path).toLowerCase()
+          : path.normalize(parentDir) === path.normalize(pick.root.path));
+        const pickedProject = sameParent && matchesHostIpcOwnerStamp(pick.owner, projectWindowOwnerStamp())
+          ? pick.root : undefined;
+        return ipcProxy.invoke(entry, args, { ...document, pickedProject });
+      }
       if (entry.channel === 'ghosts:handoff-list') {
         return hostHandoffs.list(document, args, wireArgs => ipcProxy.invoke(entry, wireArgs, document));
       }
@@ -2305,6 +2328,12 @@ function installHostClientMode(): boolean {
           });
         }
         return deliverOrcaMemberRead(readMemberOwner, document.signal, () => ipcProxy.invoke(entry, args, document));
+      }
+      if (isAttachmentTransfer(entry.channel)) {
+        return forwardAttachment(entry.channel, args, {
+          document, readOwner: readMemberOwner, profileDir: resolveBusinessUserDataDir(app.getPath('userData')),
+          invoke: input => ipcProxy.invoke(entry, [input], document),
+        });
       }
       if (entry.channel === 'appearance-settings:import-wallpaper'
         || entry.channel === 'companion-wallpapers:import-wallpaper'
@@ -10519,7 +10548,19 @@ const registerIpcHandlers = () => {
     async function runProjectFromTask(event: Electron.IpcMainInvokeEvent, action: 'prepare' | 'chooseParent' | 'create', input: unknown) {
       if (action === 'prepare') return await projectFromTaskHandlers.prepare(input);
       const scope = captureWindowAction(event);
-      if (action === 'chooseParent') return await projectFromTaskHandlers.chooseParentForDocument(scope);
+      if (action === 'chooseParent') {
+        const origin = hostClientMode && event.senderFrame === event.sender.mainFrame && isTrustedAppRendererEvent(event)
+          ? capturePickerDocument?.(event.sender) : undefined;
+        const owner = origin && projectWindowOwnerStamp();
+        const selected = await projectFromTaskHandlers.chooseParentForDocument(scope);
+        if (selected && origin && owner?.dataOwnerId) {
+          const root = await captureProjectRoot(selected).catch(() => null);
+          if (root && !origin.signal.aborted && matchesHostIpcOwnerStamp(owner, projectWindowOwnerStamp())) {
+            taskProjectPicks.set(origin.signal, { owner, root });
+          }
+        }
+        return selected;
+      }
       return await projectFromTaskHandlers.create(input, hostClientMode ? async directory => {
         scope.assertCurrent();
         if (!hostManagementIpcProxy) throwIpcError('PRECONDITION_FAILED', 'Host client is unavailable');
